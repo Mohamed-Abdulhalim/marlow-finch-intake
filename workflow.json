@@ -1,0 +1,170 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "e49b3fb7-64fb-4e73-9648-5e1d6b2cc78a",
+      "name": "Webhook - Raw Enquiry In1",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [352, 160],
+      "webhookId": "marlow-finch-intake"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\n\nconst allowedSources = ['email_forward', 'linkedin_dm', 'web_form'];\nconst source = allowedSources.includes(body.source) ? body.source : 'unknown';\n\nconst record = {\n  enquiry_id: 'MF-' + Date.now() + '-' + Math.floor(Math.random() * 1000),\n  received_at: new Date().toISOString(),\n  source,\n  raw_text: (body.raw_text || body.message || '').trim(),\n  submitted_name: (body.name || '').trim(),\n  submitted_company: (body.company || '').trim()\n};\n\nreturn [{ json: record }];"
+      },
+      "id": "cf417d5a-a46d-4331-a208-3a3cb93ae325",
+      "name": "Normalize Input (deterministic)1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [576, 160]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: \"llama-3.3-70b-versatile\",\n  temperature: 0,\n  response_format: { type: \"json_object\" },\n  messages: [\n    {\n      role: \"system\",\n      content: \"You are an intake parser for a UK recruitment agency called Marlow & Finch. You extract structured fields from a single raw enquiry (email, LinkedIn DM, or web form message). Respond with ONLY a JSON object, no prose, matching exactly this shape: { contact_name: string|null, company: string|null, enquiry_type: one of ['job_order','candidate_enquiry','admin_request','unclear'], role_title: string|null, location: string|null, salary_or_budget: string|null, employment_type: one of ['permanent','temporary','contract','unspecified'], headcount: number|null, urgency: string|null, sector: one of ['industrial_warehouse','finance_accounting','office_admin_support','other','unknown'], confidence: number between 0 and 1, summary: string (one sentence) }. Rules: job_order = someone wants the agency to fill a role. candidate_enquiry = someone is offering themselves as a candidate. admin_request = anything administrative like resending documents, invoices, general contact - not a recruitment need. unclear = genuinely can't tell. Never invent a company, name, salary, location, or employment_type that isn't stated or strongly implied - use null (or 'unspecified' for employment_type) instead. employment_type must be 'unspecified' unless the words permanent, perm, temp, temporary, contract, or contractor actually appear in the text - do not infer it from urgency, headcount, or role type. Set confidence lower when key fields are missing or the message is ambiguous.\"\n    },\n    {\n      role: \"user\",\n      content: $json.raw_text\n    }\n  ]\n}) }}",
+        "options": {}
+      },
+      "id": "6de28a3d-f804-424e-8a17-45e36e65ee6d",
+      "name": "LLM Extraction (Groq)1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [800, 160],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "78MCYfDGn0EYfeRZ",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\nconst normalized = $('Normalize Input (deterministic)1').first().json;\n\nlet extracted;\nlet parseFailed = false;\n\nconst DEFAULT_FIELDS = {\n  contact_name: null,\n  company: null,\n  enquiry_type: 'unclear',\n  role_title: null,\n  location: null,\n  salary_or_budget: null,\n  employment_type: 'unspecified',\n  headcount: null,\n  urgency: null,\n  sector: 'unknown',\n  confidence: 0,\n  summary: ''\n};\n\ntry {\n  const content = input.choices[0].message.content;\n  extracted = { ...DEFAULT_FIELDS, ...JSON.parse(content) };\n} catch (e) {\n  parseFailed = true;\n  extracted = {\n    contact_name: null,\n    company: null,\n    enquiry_type: 'unclear',\n    role_title: null,\n    location: null,\n    salary_or_budget: null,\n    employment_type: 'unspecified',\n    headcount: null,\n    urgency: null,\n    sector: 'unknown',\n    confidence: 0,\n    summary: 'LLM output failed to parse - needs manual review.'\n  };\n}\n\nreturn [{ json: { ...normalized, ...extracted, llm_parse_failed: parseFailed } }];"
+      },
+      "id": "27d3ca0d-9a2a-49a8-bccc-3105f5af82de",
+      "name": "Parse LLM Output (deterministic)1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1024, 160]
+    },
+    {
+      "parameters": {
+        "jsCode": "const DESK_ROUTING = {\n  industrial_warehouse: { consultant: 'Dave Mensah', desk: 'Industrial & Warehouse Desk', inbox: 'dave@marlowfinch.co.uk' },\n  finance_accounting:   { consultant: 'Priya Shah',  desk: 'Finance & Accounting Desk',   inbox: 'priya@marlowfinch.co.uk' },\n  office_admin_support: { consultant: 'Office Team', desk: 'Office & Admin Support Desk',  inbox: 'admin@marlowfinch.co.uk' },\n  other:                { consultant: 'Triage',      desk: 'General Triage',              inbox: 'hello@marlowfinch.co.uk' },\n  unknown:              { consultant: 'Triage',      desk: 'General Triage',              inbox: 'hello@marlowfinch.co.uk' }\n};\n\nconst rec = $input.first().json;\n\nlet routing;\nif (rec.enquiry_type === 'admin_request') {\n  routing = DESK_ROUTING.office_admin_support;\n} else {\n  routing = DESK_ROUTING[rec.sector] || DESK_ROUTING.unknown;\n}\n\nconst reasons = [];\nif (rec.llm_parse_failed) reasons.push('LLM output could not be parsed');\nif (rec.confidence !== null && rec.confidence < 0.5) reasons.push('low extraction confidence');\nif (!rec.company && !rec.submitted_company && rec.enquiry_type !== 'admin_request') reasons.push('no company identified');\nif (rec.enquiry_type === 'unclear') reasons.push('enquiry type unclear');\nif (rec.enquiry_type === 'admin_request' && !rec.company && !rec.submitted_company) reasons.push('admin request but no linked company/client on file');\n\nconst needs_human_review = reasons.length > 0;\n\nreturn [{\n  json: {\n    ...rec,\n    company: rec.company || rec.submitted_company || null,\n    contact_name: rec.contact_name || rec.submitted_name || null,\n    assigned_desk: routing.desk,\n    assigned_consultant: routing.consultant,\n    routing_inbox: routing.inbox,\n    needs_human_review,\n    review_reasons: reasons\n  }\n}];"
+      },
+      "id": "1ecdf2a4-e491-406e-87fb-dd11b6914764",
+      "name": "Deterministic Routing + Review Flags1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1248, 160]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1hnmoiPD-1YyFWCEzhmVqiwkAUXBRGiKdrWPGLtviuqc",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Enquiries"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "enquiry_id": "={{ $json.enquiry_id }}",
+            "received_at": "={{ $json.received_at }}",
+            "source": "={{ $json.source }}",
+            "raw_text": "={{ $json.raw_text }}",
+            "contact_name": "={{ $json.contact_name }}",
+            "company": "={{ $json.company }}",
+            "enquiry_type": "={{ $json.enquiry_type }}",
+            "role_title": "={{ $json.role_title }}",
+            "location": "={{ $json.location }}",
+            "salary_or_budget": "={{ $json.salary_or_budget }}",
+            "employment_type": "={{ $json.employment_type }}",
+            "headcount": "={{ $json.headcount }}",
+            "urgency": "={{ $json.urgency }}",
+            "sector": "={{ $json.sector }}",
+            "assigned_desk": "={{ $json.assigned_desk }}",
+            "assigned_consultant": "={{ $json.assigned_consultant }}",
+            "confidence": "={{ $json.confidence }}",
+            "needs_human_review": "={{ $json.needs_human_review }}",
+            "review_reasons": "={{ $json.review_reasons.join('; ') }}",
+            "summary": "={{ $json.summary }}"
+          },
+          "matchingColumns": ["enquiry_id"],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "a6b018d6-1719-41dc-8ed7-cc1ec8094405",
+      "name": "Write to Google Sheets (Enquiries tab)1",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1472, 160],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "fYlGD3hdPpL4RIbm",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "cc07cb5c-0198-4e88-957c-73d17b6b3b79",
+      "name": "Respond with Structured Record1",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.2,
+      "position": [1696, 160]
+    }
+  ],
+  "connections": {
+    "Webhook - Raw Enquiry In1": {
+      "main": [[{ "node": "Normalize Input (deterministic)1", "type": "main", "index": 0 }]]
+    },
+    "Normalize Input (deterministic)1": {
+      "main": [[{ "node": "LLM Extraction (Groq)1", "type": "main", "index": 0 }]]
+    },
+    "LLM Extraction (Groq)1": {
+      "main": [[{ "node": "Parse LLM Output (deterministic)1", "type": "main", "index": 0 }]]
+    },
+    "Parse LLM Output (deterministic)1": {
+      "main": [[{ "node": "Deterministic Routing + Review Flags1", "type": "main", "index": 0 }]]
+    },
+    "Deterministic Routing + Review Flags1": {
+      "main": [[{ "node": "Write to Google Sheets (Enquiries tab)1", "type": "main", "index": 0 }]]
+    },
+    "Write to Google Sheets (Enquiries tab)1": {
+      "main": [[{ "node": "Respond with Structured Record1", "type": "main", "index": 0 }]]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "70f925fbf25a469b3990c42fad0d088c49a2ac9ab6cc70059e4c5b89be06bc6d"
+  }
+}
