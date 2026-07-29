@@ -103,7 +103,7 @@ not retyping the whole enquiry from scratch.
 The Sheets node appends a row to a tab called `Enquiries`, one column
 per structured attribute above and matches on `enquiry_id` to avoid
 duplicate rows on retries. We can swap it with an Airtable node or plain HTTP request to a
-mock CRM endpoint if we want and the rest of the pipeline doesn't change.
+mock CRM endpoint if we want and the rest of the pipeline won't change.
 
 I used google sheets for setup speed and because
 it's something that almost every consultant can already use.
