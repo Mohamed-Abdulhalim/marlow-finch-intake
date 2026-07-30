@@ -52,9 +52,8 @@ pattern that a rule can catch, yet the model can read them fine.
 But everything else stays in deterministic code.
 If we look at which channel the enquiry came from we'll notice that it's a fact
 about how the message arrived and not something worth asking a model to
-guess. The sector-to-desk routing "Dave covers industria", "Priya covers
-finance", "admin requests always go to the office team no matter what
-sector the model guesses" is an agency policy, so it changes whenever
+guess. The routing "Dave covers industria", "Priya covers
+finance" is an agency policy so it changes whenever
 Marlow & Finch hires a consultant so it needs to be
 a one sentence edit in the lookup table not a prompt rewrite and so it needs to
 be testable on its own without touching the model. The review flag rules
